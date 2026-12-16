@@ -39,18 +39,25 @@ body {
     height: auto;
 }
 
-/* Arka Plan Yazısı */
-#game-container::before {
-    content: "CS PEAK 2026";
+/* CS PEAK 2026 logosu: sağ üst köşede, belirgin */
+#brand-badge {
     position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    font-size: 80px;
-    font-weight: bold;
-    color: rgba(255, 140, 0, 0.1);
-    z-index: 1; 
+    top: 10px;
+    right: 10px;
+    z-index: 10;
     pointer-events: none;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background-color: #ff8c00;
+    color: #0b1f4d;
+    font-size: 18px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+#brand-badge .brand-cs {
+    color: #fff;
+    text-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
 }
 
 /* SKOR ALANLARI */
@@ -58,18 +65,19 @@ body {
     position: absolute;
     top: 10px;
     left: 10px;
-    color: #000080; 
+    color: #0b1f4d;
     font-size: 20px;
     font-weight: bold;
     z-index: 10;
-    background-color: rgba(255, 255, 255, 0.7);
+    background-color: #ff8c00;
     padding: 3px 8px;
     border-radius: 5px;
 }
 #high-score-display {
-    top: 40px; 
+    top: 42px; 
     left: 10px;
-    color: #000080; 
+    color: #ff8c00;
+    background-color: rgba(11, 31, 77, 0.85);
     font-size: 16px;
 }
 
@@ -136,4 +144,116 @@ body {
         width: 300px; 
         max-width: none;
     }
+}
+
+/* SES AÇ/KAPA DÜĞMESİ (sağ alt köşe; sağ üstte logo var) */
+#sound-toggle {
+    position: absolute;
+    bottom: 10px;
+    right: 10px;
+    z-index: 10;
+    width: 38px;
+    height: 38px;
+    font-size: 20px;
+    line-height: 1;
+    border: 2px solid #ff8c00;
+    border-radius: 50%;
+    background-color: rgba(0, 0, 0, 0.6);
+    cursor: pointer;
+}
+
+/* Puan alınınca skor yazısı bir anlığına büyür */
+#score-display.pop {
+    animation: score-pop 0.25s ease-out;
+}
+@keyframes score-pop {
+    0% { transform: scale(1); }
+    40% { transform: scale(1.35); }
+    100% { transform: scale(1); }
+}
+
+/* OYUN SONU EKRANI */
+#message-area {
+    min-width: 220px;
+    border-radius: 10px;
+}
+#message-area .go-title {
+    font-size: 26px;
+    font-weight: bold;
+    color: #ff8c00;
+    margin-bottom: 6px;
+}
+#message-area .go-record {
+    color: #ffd23f;
+}
+#message-area .go-score {
+    font-size: 30px;
+    font-weight: bold;
+    margin-bottom: 6px;
+}
+#message-area .go-line {
+    font-size: 16px;
+    color: #ddd;
+}
+#message-area .go-line:empty {
+    display: none;
+}
+#message-area .go-hint {
+    margin-top: 10px;
+    font-size: 14px;
+    color: #aaa;
+}
+
+/* İSİM KUTUSU */
+#name-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: stretch;
+}
+#name-form input {
+    font-size: 18px;
+    padding: 8px;
+    border-radius: 6px;
+    border: 2px solid #ff8c00;
+    background: #111;
+    color: #fff;
+}
+#name-form button {
+    font-size: 18px;
+    font-weight: bold;
+    padding: 8px;
+    border: none;
+    border-radius: 6px;
+    background: #ff8c00;
+    color: #000;
+    cursor: pointer;
+}
+
+/* CANLI SKOR TABLOSU */
+.live-dot {
+    margin-left: 6px;
+    font-size: 11px;
+    vertical-align: middle;
+    color: #ff8c00;
+    border: 1px solid #ff8c00;
+    border-radius: 10px;
+    padding: 1px 6px;
+    animation: live-blink 1.6s ease-in-out infinite;
+}
+@keyframes live-blink {
+    50% { opacity: 0.45; }
+}
+#leaderboard-list li.top1, #leaderboard-list li.top2, #leaderboard-list li.top3 {
+    font-weight: bold;
+}
+#leaderboard-list li.top1 .lb-score,
+#leaderboard-list li.top2 .lb-score,
+#leaderboard-list li.top3 .lb-score {
+    color: #ff8c00;
+}
+#leaderboard-list li.me {
+    background-color: rgba(255, 140, 0, 0.18);
+    border-left: 4px solid #ff8c00;
+    border-radius: 4px;
 }
