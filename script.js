@@ -187,7 +187,12 @@ function fetchLeaderboard() {
         leaderboardList.innerHTML = '';
         scores.forEach((item, i) => {
             const li = document.createElement('li');
-            li.innerHTML = `<span>${i + 1}. ${item.name}</span> <span>${item.score}</span>`;
+            // İsim kullanıcıdan geldiği için HTML olarak değil, düz metin olarak yazılır (XSS koruması)
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = `${i + 1}. ${item.name}`;
+            const scoreSpan = document.createElement('span');
+            scoreSpan.textContent = item.score;
+            li.append(nameSpan, ' ', scoreSpan);
             leaderboardList.appendChild(li);
         });
     });
