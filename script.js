@@ -18,18 +18,24 @@ firebase.auth().signInAnonymously()
 const playerSprite = new Image();
 playerSprite.src = 'player_sprite.png';
 
-const PLAYER_WIDTH = 40;
-const PLAYER_HEIGHT = 40;
+const PLAYER_WIDTH = 24;
+const PLAYER_HEIGHT = 50;
 const WIDTH = 600; 
 const HEIGHT = 400; 
 const JUMP_POWER = 3.8; 
 const GRAVITY = 0.25; 
 const PIPE_WIDTH = 50; 
-const PIPE_GAP = 120; 
+const PIPE_GAP = 120; // başlangıçtaki boru arası boşluk
+const MIN_PIPE_GAP = 85; // boşluk bundan daha fazla küçülmez
+const GAP_SHRINK = 0.92; // her 20 puanda boşluk %8 küçülür
+const BASE_PIPE_SPEED = 2.5;
+const SPEED_STEP = 0.5; // her 10 puanda hız artışı
+const MAX_PIPE_SPEED = 7; // hız bundan daha fazla artmaz (90 puanda ulaşılır)
 const PIPE_INTERVAL = 1800; 
 
 let player = { x: 50, y: HEIGHT / 2, width: PLAYER_WIDTH, height: PLAYER_HEIGHT, velocity: 0 };
-let currentPipeSpeed = 2.5; 
+let currentPipeSpeed = BASE_PIPE_SPEED;
+let currentPipeGap = PIPE_GAP;
 let isPlaying = false;
 let score = 0;
 let highScore = localStorage.getItem('cspeak_flappy_high_score') || 0;
@@ -38,6 +44,7 @@ let lastPipeTime = 0;
 let animationFrameId; // iOS akıcılığı için setInterval yerine bu kullanılacak
 let framesSinceStart = 0;
 let currentUsername = null;
+let flameFrames = 0; // zıpladıktan sonra jetpack alevinin kaç kare görüneceği
 
 highScoreDisplay.textContent = `En Yüksek Skor: ${highScore}`;
 
@@ -46,9 +53,9 @@ highScoreDisplay.textContent = `En Yüksek Skor: ${highScore}`;
 // --------------------
 function createPipe() {
     const minHeight = 50;
-    const maxHeight = HEIGHT - PIPE_GAP - 50;
+    const maxHeight = HEIGHT - currentPipeGap - 50;
     const topHeight = Math.floor(Math.random() * (maxHeight - minHeight + 1)) + minHeight;
-    pipes.push({ x: WIDTH, topHeight, bottomY: topHeight + PIPE_GAP, passed: false });
+    pipes.push({ x: WIDTH, topHeight, bottomY: topHeight + currentPipeGap, passed: false });
 }
 
 // iOS ve Modern Tarayıcılar için Akıcı Döngü
@@ -65,7 +72,9 @@ function gameLoop() {
             score++;
             scoreDisplay.textContent = `Skor: ${score}`;
             pipe.passed = true;
-            if (score % 3 === 0) currentPipeSpeed += 0.15;
+            // Zorluk: 10'un katlarında hız artar, 20'nin katlarında boru arası oransal küçülür
+            if (score % 10 === 0) currentPipeSpeed = Math.min(MAX_PIPE_SPEED, currentPipeSpeed + SPEED_STEP);
+            if (score % 20 === 0) currentPipeGap = Math.max(MIN_PIPE_GAP, Math.round(currentPipeGap * GAP_SHRINK));
         }
     });
 
@@ -84,16 +93,41 @@ function gameLoop() {
         ctx.fillRect(pipe.x, 0, PIPE_WIDTH, pipe.topHeight);
         ctx.fillRect(pipe.x, pipe.bottomY, PIPE_WIDTH, HEIGHT - pipe.bottomY);
     });
-    ctx.drawImage(playerSprite, player.x, player.y, player.width, player.height);
+    drawPlayer();
 
     animationFrameId = requestAnimationFrame(gameLoop);
+}
+
+function drawPlayer() {
+    const cx = player.x + player.width / 2;
+    const cy = player.y + player.height / 2;
+    // Yükselirken hafif yukarı, düşerken aşağı eğil
+    const angle = Math.max(-0.35, Math.min(0.5, player.velocity * 0.07));
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    if (flameFrames > 0) {
+        // Sırt çantasının (kalemin) ucundan aşağı doğru titreyen alev
+        const fx = -player.width / 2 + 4;
+        const fy = player.height * 0.30;
+        const len = 8 + Math.random() * 6 + flameFrames * 0.6;
+        ctx.fillStyle = '#ff6a00';
+        ctx.beginPath(); ctx.moveTo(fx - 4, fy); ctx.lineTo(fx + 4, fy); ctx.lineTo(fx, fy + len); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#ffd23f';
+        ctx.beginPath(); ctx.moveTo(fx - 2, fy); ctx.lineTo(fx + 2, fy); ctx.lineTo(fx, fy + len * 0.6); ctx.closePath(); ctx.fill();
+        flameFrames--;
+    }
+    ctx.drawImage(playerSprite, -player.width / 2, -player.height / 2, player.width, player.height);
+    ctx.restore();
 }
 
 function checkCollision() {
     if (player.y + player.height > HEIGHT || player.y < 0) return true;
     for (const pipe of pipes) {
-        if (player.x + 30 > pipe.x && player.x + 10 < pipe.x + PIPE_WIDTH) {
-            if (player.y + 10 < pipe.topHeight || player.y + 30 > pipe.bottomY) return true;
+        const left = player.x + 5, right = player.x + player.width - 2;
+        const top = player.y + 10, bottom = player.y + player.height - 2;
+        if (right > pipe.x && left < pipe.x + PIPE_WIDTH) {
+            if (top < pipe.topHeight || bottom > pipe.bottomY) return true;
         }
     }
     return false;
@@ -111,7 +145,8 @@ function startGame() {
     player.y = HEIGHT / 2;
     player.velocity = 0;
     pipes = [];
-    currentPipeSpeed = 2.5;
+    currentPipeSpeed = BASE_PIPE_SPEED;
+    currentPipeGap = PIPE_GAP;
     scoreDisplay.textContent = 'Skor: 0';
     messageArea.style.display = 'none';
     lastPipeTime = Date.now();
@@ -154,6 +189,7 @@ function handleAction(e) {
         startGame();
     } else {
         player.velocity = -JUMP_POWER;
+        flameFrames = 12;
     }
 }
 
