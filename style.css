@@ -41,7 +41,7 @@ body {
 
 /* Arka Plan Yazısı */
 #game-container::before {
-    content: "CS PEAK 2025";
+    content: "CS PEAK 2026";
     position: absolute;
     top: 50%;
     left: 50%;
