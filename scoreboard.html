@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CS PEAK 2026 – Canlı Skor Tablosu</title>
+    <style>
+        /* Salondaki projeksiyon için büyük ekran skor tablosu */
+        * { box-sizing: border-box; }
+        html, body { margin: 0; height: 100%; }
+        body {
+            font-family: sans-serif;
+            color: #fff;
+            background: radial-gradient(ellipse at top, #13265a 0%, #040814 70%);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            padding: 2.5vh 3vw;
+            gap: 2vh;
+        }
+        header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .brand {
+            background: #ff8c00;
+            color: #0b1f4d;
+            font-weight: 900;
+            font-size: 4.2vh;
+            padding: 0.6vh 1.6vw;
+            border-radius: 1vh;
+            letter-spacing: 0.15vw;
+        }
+        .brand .cs { color: #fff; }
+        h1 {
+            margin: 0;
+            font-size: 4.6vh;
+            color: #ff8c00;
+        }
+        .live {
+            font-size: 2.2vh;
+            color: #ff8c00;
+            border: 0.25vh solid #ff8c00;
+            border-radius: 3vh;
+            padding: 0.4vh 1.2vw;
+            animation: blink 1.6s ease-in-out infinite;
+        }
+        @keyframes blink { 50% { opacity: 0.4; } }
+        main {
+            flex: 1;
+            display: flex;
+            gap: 3vw;
+            min-height: 0;
+        }
+        ol {
+            flex: 1;
+            list-style: none;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 0.8vh;
+        }
+        li {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            gap: 1.5vw;
+            padding: 0 1.5vw;
+            border-radius: 1vh;
+            background: rgba(255, 255, 255, 0.06);
+            font-size: 3.4vh;
+            min-height: 0;
+            transition: background 0.6s;
+        }
+        li .rank { width: 4vw; text-align: center; font-weight: bold; color: #ffb36b; }
+        li .name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        li .score { font-weight: 900; color: #ff8c00; font-size: 4vh; }
+        li.top1 { background: rgba(255, 140, 0, 0.35); font-size: 4.4vh; }
+        li.top2 { background: rgba(255, 140, 0, 0.24); font-size: 4vh; }
+        li.top3 { background: rgba(255, 140, 0, 0.16); font-size: 3.8vh; }
+        li.top1 .score, li.top2 .score, li.top3 .score { color: #fff; }
+        /* Yeni giren ya da skoru artan oyuncu parlar */
+        li.flash { animation: flash 2.5s ease-out; }
+        @keyframes flash {
+            0% { background: #ffd23f; color: #0b1f4d; transform: scale(1.03); }
+            100% { transform: scale(1); }
+        }
+        aside {
+            width: 28vw;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 2vh;
+            text-align: center;
+        }
+        aside img {
+            width: 22vw;
+            max-height: 50vh;
+            object-fit: contain;
+            background: #fff;
+            padding: 1vw;
+            border-radius: 1.5vh;
+            border: 0.6vh solid #ff8c00;
+        }
+        aside .cta { font-size: 3.6vh; font-weight: bold; color: #ff8c00; }
+        aside .url { font-size: 2vh; color: #ccc; word-break: break-all; }
+        .empty { font-size: 3.5vh; color: #aaa; text-align: center; margin: auto; }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="brand"><span class="cs">CS</span> PEAK 2026</div>
+        <h1>🏆 Flappy Skor Tablosu</h1>
+        <div class="live">● CANLI</div>
+    </header>
+    <main>
+        <ol id="board"><li class="empty">Skorlar yükleniyor…</li></ol>
+        <aside>
+            <img src="game-qr.png" alt="Oyunun QR kodu">
+            <div class="cta">Telefonundan okut, sen de oyna!</div>
+            <div class="url">bedirhaneneskelekci.github.io/cs-peak-flappy-2025</div>
+        </aside>
+    </main>
+
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+    <script src="game-logic.js"></script>
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyBM_Spg31rUpJc8kdQEmG3r0hSlE1Zgl4g",
+            authDomain: "cs-peak-flappy-2025.firebaseapp.com",
+            databaseURL: "https://cs-peak-flappy-2025-default-rtdb.firebaseio.com",
+            projectId: "cs-peak-flappy-2025",
+        };
+        firebase.initializeApp(firebaseConfig);
+        const database = firebase.database();
+
+        const SHOW = 12; // ekranda gösterilecek oyuncu sayısı
+        const MEDALS = ['🥇', '🥈', '🥉'];
+        const board = document.getElementById('board');
+        let query = null;
+        let previous = null; // önceki skorlar: kim yeni girdi ya da skorunu artırdı?
+
+        // Aktif sezonu izle; sezon değişince tablo kendiliğinden yeni sezona geçer
+        database.ref('config/currentSeason').on('value',
+            (snap) => watch(snap.val()),
+            () => watch(null));
+
+        function watch(season) {
+            let path;
+            try { path = GameLogic.scoresPath(season); } catch (e) { path = 'scores'; }
+            if (query) query.off('value', render);
+            previous = null;
+            query = database.ref(path).orderByChild('score').limitToLast(SHOW);
+            query.on('value', render, (error) => console.error('Skor tablosu okunamadı:', error));
+        }
+
+        function render(snapshot) {
+            const entries = [];
+            snapshot.forEach((child) => { entries.push({ ...child.val(), uid: child.key }); });
+            const sorted = GameLogic.sortLeaderboard(entries);
+            const now = {};
+            board.replaceChildren();
+            if (!sorted.length) {
+                const li = document.createElement('li');
+                li.className = 'empty';
+                li.textContent = 'Henüz skor yok. İlk sen ol!';
+                board.appendChild(li);
+            }
+            sorted.forEach((item, i) => {
+                now[item.uid] = item.score;
+                const li = document.createElement('li');
+                if (i < 3) li.classList.add('top' + (i + 1));
+                if (previous && previous[item.uid] !== item.score) li.classList.add('flash');
+                const rank = document.createElement('span');
+                rank.className = 'rank';
+                rank.textContent = MEDALS[i] || String(i + 1);
+                const name = document.createElement('span');
+                name.className = 'name';
+                name.textContent = item.name; // düz metin: XSS koruması
+                const score = document.createElement('span');
+                score.className = 'score';
+                score.textContent = item.score;
+                li.append(rank, name, score);
+                board.appendChild(li);
+            });
+            previous = now;
+        }
+    </script>
+</body>
+</html>
