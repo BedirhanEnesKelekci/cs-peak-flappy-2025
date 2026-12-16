@@ -136,9 +136,10 @@ function checkCollision() {
 function startGame() {
     if (isPlaying) return;
     if (currentUsername === null) {
-        let name = prompt("Lütfen Ad Soyad girin:", "");
-        if (!name) return;
-        currentUsername = name.trim();
+        let name = prompt("Lütfen Ad Soyad girin (en fazla 30 karakter):", "");
+        if (!name || !name.trim()) return;
+        // Veritabanı kuralları 30 karakterden uzun isimleri reddeder, bu yüzden kısalt
+        currentUsername = name.trim().slice(0, 30);
     }
     isPlaying = true;
     score = 0;
@@ -162,11 +163,13 @@ function gameOver() {
     
     const user = firebase.auth().currentUser;
     if (score > 0 && currentUsername && user) {
-        database.ref('scores/' + user.uid).set({
-            name: currentUsername,
-            score: score,
-            timestamp: Date.now()
-        }).then(() => fetchLeaderboard());
+        // Sadece oyuncunun önceki rekorundan yüksekse kaydet; düşük skor rekoru silmesin
+        const newScore = score;
+        database.ref('scores/' + user.uid).transaction((current) => {
+            if (current && current.score >= newScore) return; // undefined: değişiklik yok
+            return { name: currentUsername, score: newScore, timestamp: Date.now() };
+        }).then(() => fetchLeaderboard())
+          .catch((error) => console.error("Skor kaydedilemedi:", error));
     }
 
     if (score > highScore) {
