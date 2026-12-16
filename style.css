@@ -146,8 +146,11 @@ body {
     }
 }
 
-/* SES AÇ/KAPA DÜĞMESİ (sağ alt köşe; sağ üstte logo var) */
-#sound-toggle {
+/* SES VE DURAKLATMA DÜĞMELERİ (sağ alt köşe; sağ üstte logo var) */
+#pause-toggle {
+    right: 56px !important;
+}
+#sound-toggle, #pause-toggle {
     position: absolute;
     bottom: 10px;
     right: 10px;

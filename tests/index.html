@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>Oyun testleri</title>
+    <style>
+        body { font-family: sans-serif; background: #111; color: #eee; padding: 20px; }
+        .ok { color: #4ade80; } .fail { color: #f87171; } h1 { color: #ff8c00; }
+    </style>
+</head>
+<body>
+    <h1>Oyun kuralları testleri</h1>
+    <div id="summary"></div>
+    <ul id="results"></ul>
+    <script src="../game-logic.js"></script>
+    <script src="game-logic.tests.js"></script>
+    <script>
+        let passed = 0, failed = 0;
+        const list = document.getElementById('results');
+        defineTests(GameLogic, (name, fn) => {
+            const li = document.createElement('li');
+            try { fn(); passed++; li.className = 'ok'; li.textContent = '✓ ' + name; }
+            catch (e) { failed++; li.className = 'fail'; li.textContent = '✗ ' + name + ' — ' + e.message; }
+            list.appendChild(li);
+        }, (actual, expected) => {
+            if (actual !== expected) throw new Error(`beklenen ${JSON.stringify(expected)}, gelen ${JSON.stringify(actual)}`);
+        });
+        document.getElementById('summary').textContent = `${passed} geçti, ${failed} başarısız`;
+        window.__testResult = { passed, failed };
+    </script>
+</body>
+</html>

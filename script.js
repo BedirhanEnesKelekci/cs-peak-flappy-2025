@@ -9,9 +9,84 @@ const messageArea = document.getElementById('message-area');
 const leaderboardList = document.getElementById('leaderboard-list');
 const soundToggle = document.getElementById('sound-toggle');
 
+const pauseToggle = document.getElementById('pause-toggle');
+
+// --------------------
+// BAĞLANTI TASARRUFU
+// Firebase'in ücretsiz planı veritabanına aynı anda en fazla 100 bağlantıya izin verir.
+// Bu yüzden oyun bağlantıyı sürekli açık tutmaz: sadece okuma/yazma yaparken açar, işi bitince kapatır.
+// Skor tablosu oyun dışındayken birkaç saniyede bir ve her oyun sonunda yenilenir.
+// --------------------
+const REFRESH_INTERVAL_MS = 20000; // oyun oynanmıyorken skor tablosu bu aralıkla yenilenir
+const CLOSE_DELAY_MS = 1500;       // iş bitince bağlantı bu kadar bekleyip kapanır (art arda işler için)
+let activeDbJobs = 0;
+let closeTimer = null;
+database.goOffline(); // sayfa açılır açılmaz bağlantı kurulmasın
+
+function withConnection(job) {
+    activeDbJobs++;
+    clearTimeout(closeTimer);
+    database.goOnline();
+    return Promise.resolve().then(job).finally(() => {
+        activeDbJobs--;
+        if (activeDbJobs === 0) closeTimer = setTimeout(() => database.goOffline(), CLOSE_DELAY_MS);
+    });
+}
+
+// Aktif sezon (turnuva). Firebase'deki config/currentSeason değiştirilince tablo herkes için sıfırlanır;
+// eski sezonun skorları silinmez, kendi yolunda arşiv olarak kalır.
+let currentScoresPath = 'scores';
+
 firebase.auth().signInAnonymously()
-    .then(() => { fetchLeaderboard(); })
+    .then(() => refreshFromServer())
     .catch((error) => console.error("Giriş Hatası:", error));
+
+function applySeason(seasonId) {
+    try { currentScoresPath = GameLogic.scoresPath(seasonId); }
+    catch (e) { console.error(e); currentScoresPath = 'scores'; }
+}
+
+function myRecordRef() {
+    const user = firebase.auth().currentUser;
+    return user ? database.ref(currentScoresPath + '/' + user.uid) : null;
+}
+
+// Sol üstteki rekor tablodaki kayıttan okunur; böylece tabloyla hep aynıdır
+function applyMyRecord(record) {
+    highScore = record ? record.score : 0;
+    updateHighScoreDisplay();
+    if (record && !currentUsername) suggestedName = record.name; // isim kutusuna önceki isim yazılır
+}
+
+let refreshing = null;
+function refreshFromServer() {
+    if (refreshing) return refreshing; // aynı anda iki yenileme yapma
+    refreshing = withConnection(async () => {
+        const season = await database.ref('config/currentSeason').once('value').then((snap) => snap.val(), () => null);
+        applySeason(season);
+        const ref = myRecordRef();
+        const [board, mine] = await Promise.all([
+            database.ref(currentScoresPath).orderByChild('score').limitToLast(10).once('value'),
+            ref ? ref.once('value') : Promise.resolve(null),
+        ]);
+        renderLeaderboard(board);
+        if (mine) applyMyRecord(mine.val());
+    }).catch((error) => console.error("Skorlar yenilenemedi:", error))
+      .finally(() => { refreshing = null; });
+    return refreshing;
+}
+
+// Oyun oynanmıyorken ve sayfa görünürken tabloyu ara ara yenile
+setInterval(() => {
+    if (!document.hidden && ['idle', 'name', 'over'].includes(state)) refreshFromServer();
+}, REFRESH_INTERVAL_MS);
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && ['idle', 'name', 'over'].includes(state)) refreshFromServer();
+});
+
+function updateHighScoreDisplay() {
+    highScoreDisplay.textContent = `Rekorun: ${highScore}`;
+}
 
 // --------------------
 // PLAYER & SETTINGS
@@ -26,12 +101,12 @@ const HEIGHT = 400;
 const JUMP_POWER = 3.8;
 const GRAVITY = 0.25;
 const PIPE_WIDTH = 50;
-const PIPE_GAP = 120; // başlangıçtaki boru arası boşluk
-const MIN_PIPE_GAP = 85; // boşluk bundan daha fazla küçülmez
-const GAP_SHRINK = 0.92; // her 20 puanda boşluk %8 küçülür
-const BASE_PIPE_SPEED = 2.5;
-const SPEED_STEP = 0.5; // her 10 puanda hız artışı
-const MAX_PIPE_SPEED = 7; // hız bundan daha fazla artmaz (90 puanda ulaşılır)
+const PIPE_GAP = GameLogic.RULES.PIPE_GAP;
+const MIN_PIPE_GAP = GameLogic.RULES.MIN_PIPE_GAP;
+const GAP_SHRINK = GameLogic.RULES.GAP_SHRINK;
+const BASE_PIPE_SPEED = GameLogic.RULES.BASE_PIPE_SPEED;
+const SPEED_STEP = GameLogic.RULES.SPEED_STEP;
+const MAX_PIPE_SPEED = GameLogic.RULES.MAX_PIPE_SPEED;
 const PIPE_INTERVAL = 1800;
 
 const COUNTDOWN_STEP_MS = 700; // 3-2-1 sayımında her sayının süresi
@@ -43,11 +118,14 @@ const RESTART_GUARD_MS = 600;  // oyun bitince yanlışlıkla hemen yeniden baş
 const LEVEL_COLORS = ['#ff8c00', '#f26b00', '#ffa31a', '#e0560b', '#ffb52e', '#d14800', '#ff9640', '#bf3d00', '#ffc04d', '#a83300'];
 
 let player = { x: 50, y: HEIGHT / 2, width: PLAYER_WIDTH, height: PLAYER_HEIGHT, velocity: 0 };
-let state = 'idle'; // idle | name | countdown | playing | crash | over
+let state = 'idle'; // idle | name | countdown | playing | paused | resuming | crash | over
 let currentPipeSpeed = BASE_PIPE_SPEED;
 let currentPipeGap = PIPE_GAP;
 let score = 0;
-let highScore = Number(localStorage.getItem('cspeak_flappy_high_score')) || 0;
+let highScore = 0; // tablodaki kayıttan yüklenir (refreshFromServer)
+let suggestedName = '';
+let pausedPipeElapsed = 0; // duraklatılınca bir sonraki dağa kalan süre korunur
+localStorage.removeItem('cspeak_flappy_high_score'); // eski, cihaza özel rekor artık kullanılmıyor
 let pipes = [];
 let lastPipeTime = 0;
 let framesSinceStart = 0;
@@ -58,7 +136,7 @@ let banner = null;   // { text, start }
 let confetti = [];
 let bgOffset = 0;    // arka plan kaydırma miktarı
 
-highScoreDisplay.textContent = `En Yüksek Skor: ${highScore}`;
+highScoreDisplay.textContent = 'Rekorun: …';
 
 // --------------------
 // SES EFEKTLERİ (dosya gerektirmez, tarayıcıda üretilir)
@@ -329,15 +407,7 @@ function createPipe() {
 }
 
 function checkCollision() {
-    if (player.y + player.height > HEIGHT || player.y < 0) return true;
-    for (const pipe of pipes) {
-        const left = player.x + 5, right = player.x + player.width - 2;
-        const top = player.y + 10, bottom = player.y + player.height - 2;
-        if (right > pipe.x && left < pipe.x + PIPE_WIDTH) {
-            if (top < pipe.topHeight || bottom > pipe.bottomY) return true;
-        }
-    }
-    return false;
+    return GameLogic.collides(player, pipes, PIPE_WIDTH, HEIGHT);
 }
 
 function onPointScored() {
@@ -349,15 +419,10 @@ function onPointScored() {
     scoreDisplay.classList.add('pop');
 
     // Zorluk: 10'un katlarında hız artar, 20'nin katlarında boru arası oransal küçülür
-    const messages = [];
-    if (score % 10 === 0 && currentPipeSpeed < MAX_PIPE_SPEED) {
-        currentPipeSpeed = Math.min(MAX_PIPE_SPEED, currentPipeSpeed + SPEED_STEP);
-        messages.push('Hız arttı!');
-    }
-    if (score % 20 === 0 && currentPipeGap > MIN_PIPE_GAP) {
-        currentPipeGap = Math.max(MIN_PIPE_GAP, Math.round(currentPipeGap * GAP_SHRINK));
-        messages.push('Dağlar daralıyor!');
-    }
+    const next = GameLogic.difficultyAfterPoint(score, currentPipeSpeed, currentPipeGap);
+    currentPipeSpeed = next.speed;
+    currentPipeGap = next.gap;
+    const messages = next.messages;
     if (messages.length) {
         banner = { text: messages.join(' '), start: performance.now() };
         sfx.level();
@@ -383,6 +448,13 @@ function update(now) {
         player.velocity = 0;
         framesSinceStart = 0;
         lastPipeTime = Date.now();
+    }
+
+    if (state === 'resuming' && now - stateStart >= COUNTDOWN_STEP_MS * 3) {
+        state = 'playing';
+        stateStart = now;
+        player.velocity = -1; // kaldığı yerden hafif bir zıplamayla devam eder
+        lastPipeTime = Date.now() - pausedPipeElapsed;
     }
 
     if (state === 'playing') {
@@ -447,10 +519,15 @@ function draw(now) {
         }
     }
 
-    if (state === 'countdown') {
+    if (state === 'countdown' || state === 'resuming') {
         const step = Math.floor((now - stateStart) / COUNTDOWN_STEP_MS);
         const t = ((now - stateStart) % COUNTDOWN_STEP_MS) / COUNTDOWN_STEP_MS;
         if (step < 3) drawBigText(String(3 - step), 1.6 - t * 0.6, 1 - t * 0.6);
+    }
+
+    if (state === 'paused') {
+        ctx.fillStyle = 'rgba(4, 8, 20, 0.55)';
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
     }
 
     if (banner) {
@@ -493,7 +570,7 @@ function drawBigText(text, scale, alpha, y = HEIGHT / 2, color = '#ffffff') {
 // Tek bir çizim döngüsü her zaman çalışır; oyunun durumu neyin çizileceğini belirler
 let lastCountShown = -1;
 function frame(now) {
-    if (state === 'countdown') {
+    if (state === 'countdown' || state === 'resuming') {
         const step = Math.floor((now - stateStart) / COUNTDOWN_STEP_MS);
         if (step !== lastCountShown && step < 3) { lastCountShown = step; sfx.count(step === 2); }
     }
@@ -503,7 +580,7 @@ function frame(now) {
 }
 
 function startGame() {
-    if (state === 'countdown' || state === 'playing' || state === 'crash') return;
+    if (!['idle', 'name', 'over'].includes(state)) return;
     if (currentUsername === null) {
         // Bazı tarayıcılar prompt() penceresini engeller; ismi oyunun içindeki kutudan al
         showNameForm();
@@ -535,6 +612,7 @@ function showNameForm() {
     input.type = 'text';
     input.maxLength = 30; // veritabanı kuralları en fazla 30 karaktere izin veriyor
     input.placeholder = 'Ad Soyad';
+    input.value = suggestedName; // daha önce oynadıysa ismi hazır gelir
     input.autocomplete = 'name';
     const button = document.createElement('button');
     button.type = 'submit';
@@ -542,7 +620,7 @@ function showNameForm() {
     form.append(label, input, button);
     form.addEventListener('submit', (e) => {
         e.preventDefault();
-        const name = input.value.trim().slice(0, 30);
+        const name = GameLogic.cleanName(input.value);
         if (!name) { input.focus(); return; }
         currentUsername = name;
         state = 'idle';
@@ -553,11 +631,50 @@ function showNameForm() {
     setTimeout(() => input.focus(), 0);
 }
 
+function pauseGame() {
+    if (state !== 'playing' && state !== 'resuming') return;
+    if (state === 'playing') pausedPipeElapsed = Date.now() - lastPipeTime;
+    state = 'paused';
+    stateStart = performance.now();
+    messageArea.replaceChildren();
+    const title = document.createElement('div');
+    title.className = 'go-title';
+    title.textContent = '⏸ Duraklatıldı';
+    const hint = document.createElement('div');
+    hint.className = 'go-hint';
+    hint.textContent = 'Devam etmek için dokun';
+    messageArea.append(title, hint);
+    messageArea.style.display = 'block';
+    pauseToggle.textContent = '▶';
+    pauseToggle.setAttribute('aria-label', 'Devam et');
+}
+
+function resumeGame() {
+    if (state !== 'paused') return;
+    messageArea.style.display = 'none';
+    lastCountShown = -1;
+    state = 'resuming';
+    stateStart = performance.now();
+    pauseToggle.textContent = '⏸';
+    pauseToggle.setAttribute('aria-label', 'Duraklat');
+}
+
+pauseToggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (state === 'paused') resumeGame(); else pauseGame();
+});
+
+// Telefon kilitlenince, sekme değişince ya da pencere arka plana geçince oyun kendiliğinden durur
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
+window.addEventListener('blur', pauseGame);
+
 function startCrash(now) {
     state = 'crash';
     stateStart = now;
     flameFrames = 0;
     sfx.crash();
+    // Telefon kısa bir süre titrer (Android tarayıcılarında; iPhone Safari bu özelliği desteklemiyor)
+    if (navigator.vibrate) navigator.vibrate([70, 40, 140]);
 }
 
 function finishGame(now) {
@@ -567,8 +684,7 @@ function finishGame(now) {
     const isNewRecord = score > highScore && score > 0;
     if (isNewRecord) {
         highScore = score;
-        localStorage.setItem('cspeak_flappy_high_score', highScore);
-        highScoreDisplay.textContent = `En Yüksek Skor: ${highScore}`;
+        updateHighScoreDisplay();
         launchConfetti();
         sfx.record();
     }
@@ -615,23 +731,27 @@ function saveScoreAndShowRank(rankLine) {
     const user = firebase.auth().currentUser;
     if (!user || !currentUsername) return;
     rankLine.textContent = 'Sıralaman hesaplanıyor…';
-    const ref = database.ref('scores/' + user.uid);
     const newScore = score;
 
-    // Sadece oyuncunun önceki rekorundan yüksekse kaydet; düşük skor rekoru silmesin
-    const saved = newScore > 0
-        ? ref.transaction((current) => {
-            if (current && current.score >= newScore) return; // undefined: değişiklik yok
-            return { name: currentUsername, score: newScore, timestamp: Date.now() };
-        }).then((result) => result.snapshot.val())
-        : ref.once('value').then((snap) => snap.val());
+    withConnection(async () => {
+        const ref = myRecordRef();
+        const path = currentScoresPath;
+        // Sadece oyuncunun önceki rekorundan yüksekse kaydet; düşük skor rekoru silmesin
+        const record = newScore > 0
+            ? (await ref.transaction((current) => {
+                if (!GameLogic.shouldReplaceRecord(current, newScore)) return; // undefined: değişiklik yok
+                return { name: currentUsername, score: newScore, timestamp: Date.now() };
+            })).snapshot.val()
+            : (await ref.once('value')).val();
 
-    saved.then((record) => {
-        fetchLeaderboard();
-        if (!record) { rankLine.textContent = ''; return; }
-        // Tablodaki sıra: senden yüksek skoru olan oyuncu sayısı + 1
-        return database.ref('scores').orderByChild('score').startAt(record.score + 1).once('value')
-            .then((snap) => { rankLine.textContent = `Tablodaki sıran: #${snap.numChildren() + 1} (en iyin: ${record.score})`; });
+        if (!record) { rankLine.textContent = ''; }
+        else {
+            if (record.score > highScore) { highScore = record.score; updateHighScoreDisplay(); }
+            // Tablodaki sıra: senden yüksek skoru olan oyuncu sayısı + 1
+            const higher = await database.ref(path).orderByChild('score').startAt(record.score + 1).once('value');
+            rankLine.textContent = `Tablodaki sıran: #${GameLogic.rankFromHigherCount(higher.numChildren())} (en iyin: ${record.score})`;
+        }
+        renderLeaderboard(await database.ref(path).orderByChild('score').limitToLast(10).once('value'));
     }).catch((error) => {
         console.error("Skor kaydedilemedi:", error);
         rankLine.textContent = '';
@@ -644,7 +764,7 @@ function saveScoreAndShowRank(rankLine) {
 function handleAction(e) {
     const target = e.target;
     if (target && (target.id === 'leaderboard-list' || target.tagName === 'LI')) return;
-    if (target && target.closest && target.closest('#sound-toggle, #leaderboard-container, #name-form')) return;
+    if (target && target.closest && target.closest('#sound-toggle, #pause-toggle, #leaderboard-container, #name-form')) return;
 
     getAudio(); // iOS: ses ancak kullanıcı dokunuşuyla açılabilir
 
@@ -652,6 +772,8 @@ function handleAction(e) {
         player.velocity = -JUMP_POWER;
         flameFrames = 12;
         sfx.jump();
+    } else if (state === 'paused' && performance.now() - stateStart > 300) {
+        resumeGame();
     } else if (state === 'idle') {
         startGame();
     } else if (state === 'over' && performance.now() - stateStart > RESTART_GUARD_MS) {
@@ -662,7 +784,7 @@ function handleAction(e) {
 // Hem dokunma hem tıklama için tek kontrol
 window.addEventListener('touchstart', (e) => {
     handleAction(e);
-    if ((state === 'playing' || state === 'countdown') && e.cancelable) e.preventDefault();
+    if (['playing', 'countdown', 'paused', 'resuming'].includes(state) && e.cancelable) e.preventDefault();
 }, { passive: false });
 
 window.addEventListener('mousedown', (e) => {
@@ -673,21 +795,14 @@ window.addEventListener('mousedown', (e) => {
 window.addEventListener('keydown', (e) => {
     if (state === 'name') return; // isim yazarken boşluk tuşu oyunu etkilemesin
     if (e.code === 'Space') { e.preventDefault(); handleAction(e); }
+    if (e.code === 'KeyP' || e.code === 'Escape') { if (state === 'paused') resumeGame(); else pauseGame(); }
 });
 
 // --------------------
 // SCOREBOARD & RESIZE
 // --------------------
-// Skor tablosu canlı: biri yeni rekor kırdığında tüm açık ekranlarda anında güncellenir
-let leaderboardListening = false;
+// Skor tablosu: oyun dışındayken ara ara ve her oyun sonunda yenilenir (bkz. refreshFromServer)
 const MEDALS = ['🥇', '🥈', '🥉'];
-
-function fetchLeaderboard() {
-    if (leaderboardListening) return; // dinleyici bir kez kurulur, sonrası kendiliğinden güncellenir
-    leaderboardListening = true;
-    database.ref('scores').orderByChild('score').limitToLast(10).on('value', renderLeaderboard,
-        (error) => { console.error("Skor tablosu okunamadı:", error); leaderboardListening = false; });
-}
 
 function renderLeaderboard(snapshot) {
     const myUid = firebase.auth().currentUser && firebase.auth().currentUser.uid;
@@ -696,9 +811,9 @@ function renderLeaderboard(snapshot) {
         scores.push({ ...child.val(), uid: child.key });
     });
     // Büyükten küçüğe sırala ve listeyi oluştur
-    scores.sort((a, b) => b.score - a.score);
+    const sorted = GameLogic.sortLeaderboard(scores);
     leaderboardList.replaceChildren();
-    scores.forEach((item, i) => {
+    sorted.forEach((item, i) => {
         const li = document.createElement('li');
         if (i < 3) li.classList.add('top' + (i + 1));
         if (item.uid === myUid) li.classList.add('me'); // oyuncunun kendi satırı

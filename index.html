@@ -15,13 +15,14 @@
 
             <div id="score-display">Skor: 0</div>
             <div id="message-area">Oyunu başlatmak için tıkla!</div>
-            <div id="high-score-display">En Yüksek Skor: 0</div>
+            <div id="high-score-display">Rekorun: …</div>
+            <button id="pause-toggle" type="button" aria-label="Duraklat">⏸</button>
             <button id="sound-toggle" type="button" aria-label="Sesi kapat">🔊</button>
             <div id="brand-badge" aria-label="CS PEAK 2026"><span class="brand-cs">CS</span> PEAK <span class="brand-year">2026</span></div>
         </div>
 
         <div id="leaderboard-container">
-            <h3>🏆 En İyi 10 Skor <span class="live-dot" title="Skor tablosu anlık güncellenir">● CANLI</span></h3>
+            <h3>🏆 En İyi 10 Skor <span class="live-dot" title="Skor tablosu 20 saniyede bir ve her oyun sonunda yenilenir">↻ OTOMATİK</span></h3>
             <ol id="leaderboard-list"></ol>
         </div>
         
@@ -45,6 +46,7 @@
         database = firebase.database(); 
     </script>
     
+    <script src="game-logic.js"></script>
     <script src="script.js"></script>
 </body>
 </html>
